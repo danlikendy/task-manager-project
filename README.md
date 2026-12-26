@@ -1,6 +1,10 @@
 # Task Manager API
 
-Complete and clean FastAPI application for task management with web interface
+[Interactive study](https://danlikendy.github.io/task_manager_project/) · The FastAPI task manager separates task storage from analytics. A deadline report needs a precise rule for work that is already complete.
+
+This example uses calendar days. Define the reporting timezone before extending it to timestamp deadlines.
+
+FastAPI application for task management with web interface
 
 ## Quick Start (Windows)
 
