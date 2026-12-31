@@ -1,8 +1,9 @@
-from enum import Enum
-from typing import Optional, List
+from datetime import date, datetime
+from enum import Enum, IntEnum
+from typing import Annotated
 from uuid import UUID, uuid4
-from datetime import datetime, date
-from pydantic import BaseModel, Field, field_validator
+
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 
 class TaskStatus(str, Enum):
@@ -12,7 +13,7 @@ class TaskStatus(str, Enum):
     OVERDUE = "просрочено"
 
 
-class TaskPriority(int, Enum):
+class TaskPriority(IntEnum):
     LOW = 1
     MEDIUM = 2
     HIGH = 3
@@ -20,30 +21,23 @@ class TaskPriority(int, Enum):
     CRITICAL = 5
 
 
+Title = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
+]
+Tag = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)
+]
+Tags = Annotated[list[Tag], Field(max_length=10)]
+Description = Annotated[str, Field(max_length=1000)]
+
+
 class TaskBase(BaseModel):
-    title: str = Field(..., min_length=1, max_length=200, description="Название задачи")
-    description: Optional[str] = Field(None, max_length=1000, description="Описание задачи")
-    status: TaskStatus = Field(default=TaskStatus.CREATED, description="Статус задачи")
-    tags: List[str] = Field(default=[], max_length=10, description="Теги задачи")
-    priority: TaskPriority = Field(default=TaskPriority.MEDIUM, description="Приоритет задачи")
-    due_date: Optional[date] = Field(None, description="Срок выполнения задачи")
-    
-    @field_validator('tags')
-    @classmethod
-    def validate_tags(cls, v):
-        for tag in v:
-            if len(tag) > 50:
-                raise ValueError('Тег не может быть длиннее 50 символов')
-            if not tag.strip():
-                raise ValueError('Тег не может быть пустым')
-        return [tag.strip() for tag in v if tag.strip()]
-    
-    @field_validator('due_date')
-    @classmethod
-    def validate_due_date(cls, v):
-        if v and v < date.today():
-            raise ValueError('Срок выполнения не может быть в прошлом')
-        return v
+    title: Title
+    description: Description | None = None
+    status: TaskStatus = TaskStatus.CREATED
+    tags: Tags = Field(default_factory=list)
+    priority: TaskPriority = TaskPriority.MEDIUM
+    due_date: date | None = None
 
 
 class TaskCreate(TaskBase):
@@ -51,31 +45,29 @@ class TaskCreate(TaskBase):
 
 
 class TaskUpdate(BaseModel):
-    title: Optional[str] = Field(None, min_length=1, max_length=200)
-    description: Optional[str] = Field(None, max_length=1000)
-    status: Optional[TaskStatus] = None
-    tags: Optional[List[str]] = None
-    priority: Optional[TaskPriority] = None
-    due_date: Optional[date] = None
+    title: Title | None = None
+    description: Description | None = None
+    status: TaskStatus | None = None
+    tags: Tags | None = None
+    priority: TaskPriority | None = None
+    due_date: date | None = None
+
+    @field_validator("title", "status", "tags", "priority")
+    @classmethod
+    def reject_explicit_null(cls, value):
+        if value is None:
+            raise ValueError("This field cannot be cleared")
+        return value
 
 
 class Task(TaskBase):
-    id: UUID = Field(default_factory=uuid4, description="Уникальный идентификатор задачи")
-    created_at: datetime = Field(default_factory=datetime.now, description="Время создания задачи")
-    updated_at: Optional[datetime] = Field(None, description="Время последнего обновления")
-    
-    model_config = {
-        "json_schema_extra": {
-            "example": {
-                "id": "123e4567-e89b-12d3-a456-426614174000",
-                "title": "Создать API для менеджера задач",
-                "description": "Разработать REST API с CRUD операциями для управления задачами",
-                "status": "создано",
-                "tags": ["api", "backend", "python"],
-                "priority": 3,
-                "due_date": "2024-12-31",
-                "created_at": "2024-01-01T12:00:00",
-                "updated_at": "2024-01-01T14:30:00"
-            }
-        }
-    }
+    id: UUID = Field(default_factory=uuid4)
+    created_at: datetime = Field(default_factory=datetime.now)
+    updated_at: datetime | None = None
+
+    def is_overdue(self, today: date) -> bool:
+        return (
+            self.status != TaskStatus.COMPLETED
+            and self.due_date is not None
+            and self.due_date < today
+        )

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Which tasks are overdue? · Artem Tsygantsov</title><meta name="description" content="The FastAPI task manager separates task storage from analytics. A deadline report needs a precise rule for work that is already complete.">
+<title>Which tasks are overdue? · Artem Tsygantsov</title><meta name="description" content="Try a deadline report with open, completed and undated tasks.">
 <meta name="color-scheme" content="light">
 <style>
 :root{color-scheme:only light;background:#fff;color:#161616;--rule:#e2e2e2;--muted:#575757}
@@ -41,35 +41,136 @@ main{padding:36px 18px 24px}body{font-size:17px}
 dl{display:block;padding:10px 0}dl div{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:4px 0}dd{font-size:1.05rem;margin:0;text-align:right}
 form{padding:16px}input{height:36px}footer{padding-inline:8px}footer span{margin:0;width:100%}
 }
+
+.row{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--rule)}
+.row label{display:flex;align-items:center;flex:1;margin:0;overflow-wrap:anywhere;min-width:0}
+.row input{width:18px;height:18px;flex:none;margin-right:8px}
+.row small{text-align:right}
+.row button{padding:6px 10px}
+.row input:checked+span{text-decoration:line-through;color:var(--muted)}
+form{display:flex;gap:12px;align-items:end;flex-wrap:wrap}
+form label{display:flex;flex-direction:column;margin:0;flex:1 1 150px;min-width:0}
+input:not([type=checkbox]){border:1px solid #aaa;border-radius:4px;padding:6px 8px;height:39px;font:inherit;cursor:text;background:white;color:inherit}
+form button{background:#171717;color:white}
+form button:hover{background:#333}
+#notice{color:#823019}
+#list{margin-bottom:16px}
+@media(max-width:480px){.row{gap:8px;flex-wrap:wrap}.row small{order:3;width:100%;text-align:left;padding-left:30px}}
 </style></head><body>
-<main id="study"><header><small>Engineering notes · Task scheduling</small><h1>Which tasks are overdue?</h1><p>The FastAPI task manager separates task storage from analytics. A deadline report needs a precise rule for work that is already complete.</p></header>
-<dl><div><dt>API</dt><dd>8000</dd></div><div><dt>Web</dt><dd>3000</dd></div><div><dt>Unit</dt><dd>Day</dd></div></dl>
-<h2>Freeze the reporting date</h2><p>Evaluate deadlines against one reporting date in a single timezone. Exclude completed tasks from the active backlog and count items due today separately. A completion after the deadline belongs in a historical lateness report.</p>
-<h2>Check a deadline</h2><p>Choose a due date relative to today and mark the task open (0) or complete (1).</p>
-<form id="lab"><div id="inputs"></div><output aria-live="polite" id="result"></output><button type="reset">Reset inputs</button></form>
-<small>All calculations run in your browser. Inputs stay on this device.</small>
-<h2>Interpretation and limits</h2><p>This example uses calendar days. Define the reporting timezone before extending it to timestamp deadlines.</p>
+<main><header><small>Engineering notes · Task scheduling</small>
+<h1>Which tasks are overdue?</h1>
+<p>A report due yesterday was delivered this morning. It was late, but it no longer belongs in the open backlog. How should the dashboard count it?</p></header>
+<dl aria-live="polite"><div><dt>Overdue</dt><dd id="late">–</dd></div><div><dt>Due today</dt><dd id="today">–</dd></div><div><dt>Completed</dt><dd id="done">–</dd></div></dl>
+<h2>Try the report</h2>
+<p id="intro">Check a task to close it. Change the reporting date to see which deadlines have passed. The checkboxes represent the current state, even when you move the date.</p>
+<label>Reporting date<input type="date" id="asOf" required></label>
+<div id="list"></div>
+<form id="add">
+<label>Task<input id="title" required maxlength="200" pattern=".*\S.*" placeholder="Review the draft"></label>
+<label>Due date (optional)<input id="due" type="date"></label>
+<button>Add task</button></form>
+<p id="notice" role="alert"></p>
+<button id="reset">Reset example</button>
+<small id="privacy">This example runs in your browser. Reloading clears your changes.</small>
+<h2>How the count works</h2>
+<p>First set aside completed work. Among open tasks, compare each deadline with the reporting date. Earlier dates count as overdue. Equal dates count as due today. Tasks without deadlines stay open without entering either count.</p>
+<p>The list can show one page at a time. The totals must cover every task. The API tests put 106 tasks in a store with a default page size of 100 to check that boundary.</p>
+<h2>What this report cannot tell you</h2>
+<p>To measure on-time delivery, record when each task was completed and which deadline applied then. A current status alone cannot reconstruct that history.</p>
 </main><footer><a href="https://danlikendy.github.io/danlikendy/">All studies</a><a href="https://github.com/danlikendy/task-manager-project#readme">Project README</a><a href="https://github.com/danlikendy/task-manager-project/blob/main/docs/index.html">Page source</a><span>© 2026 Artem Tsygantsov</span></footer>
 <script>
-const fields=[["Due in days",-30,30,-2],["Completed",0,1,0]];
-const form=document.querySelector('#lab');
-const inputs=fields.map(([name,min,max,value,step=1])=>{
-  const label=document.createElement('label'), input=document.createElement('input'), number=document.createElement('b');
-  Object.assign(input,{type:'range',min,max,step,defaultValue:value});
-  input.setAttribute('aria-label',name);
-  label.append(name,number,input);
-  document.querySelector('#inputs').append(label);
-  return input;
-});
-function render(){
-  const values=inputs.map(input=>{
-    input.previousElementSibling.textContent=input.value;
-    return Number(input.value);
-  });
-  document.querySelector('#result').textContent=calculate(values);
+const $ = id => document.getElementById(id);
+const closed = 'завершено', openStatus = 'создано';
+const localAPI = location.hostname === '127.0.0.1' && location.port === '3000';
+const endpoint = 'http://127.0.0.1:8000/tasks/';
+let rows = [];
+function day(offset) {
+  const d = new Date();
+  d.setDate(d.getDate() + offset);
+  return [d.getFullYear(), d.getMonth()+1, d.getDate()].map(n=>String(n).padStart(2,'0')).join('-');
 }
-const calculate=([d,c])=>c?'Closed':d<0?-d+' days overdue':d?'Due in '+d+' days':'Due today';
-form.oninput=render;
-form.onreset=()=>requestAnimationFrame(render);
-render();
-</script></body></html> 
+function classify(task, date) {
+  if (task.status === closed) return 'Completed';
+  if (!task.due_date) return 'No deadline';
+  if (task.due_date < date) return 'Overdue';
+  return task.due_date === date ? 'Due today' : 'Upcoming';
+}
+function render() {
+  const date = $('asOf').value || day(0);
+  const counts = new Map();
+  const focus = document.activeElement?.dataset?.task;
+  $('list').replaceChildren();
+  for (const task of rows) {
+    const state = classify(task, date);
+    counts.set(state, (counts.get(state) || 0) + 1);
+    const row = document.createElement('div'), label = document.createElement('label');
+    const check = document.createElement('input'), name = document.createElement('span');
+    const info = document.createElement('small'), remove = document.createElement('button');
+    row.className = 'row';
+    check.type = 'checkbox';
+    check.dataset.task = task.id;
+    check.checked = task.status === closed;
+    check.onchange = () => change('PUT', task.id, {status: check.checked ? closed : openStatus});
+    name.textContent = task.title;
+    info.textContent = [state, task.due_date].filter(Boolean).join(' · ');
+    remove.textContent = 'Remove';
+    remove.setAttribute('aria-label', 'Remove ' + task.title);
+    remove.onclick = () => {
+      if (!localAPI || confirm('Remove this task from the local API?')) change('DELETE', task.id);
+    };
+    label.append(check, name);
+    row.append(label, info, remove);
+    $('list').append(row);
+    if (focus === String(task.id)) check.focus();
+  }
+  for (const [id, key] of [['late','Overdue'],['today','Due today'],['done','Completed']]) {
+    $(id).textContent = counts.get(key) || 0;
+  }
+}
+async function request(path, options) {
+  const response = await fetch(endpoint + path, options);
+  if (!response.ok) throw Error('API returned ' + response.status);
+  if (response.status !== 204) return response.json();
+}
+async function change(method, id='', data) {
+  $('notice').textContent = '';
+  try {
+    if (localAPI) {
+      if (method) await request(id, {method, headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+      const all = [];
+      for (;;) {
+        const page = await request('?limit=100&skip=' + all.length);
+        all.push(...page);
+        if (page.length < 100) break;
+      }
+      rows = all;
+    } else if (method === 'POST') rows.push({...data, id:crypto.randomUUID(), status:openStatus});
+    else if (method === 'DELETE') rows = rows.filter(t=>t.id !== id);
+    else if (method === 'PUT') Object.assign(rows.find(t=>t.id === id), data);
+    if (method === 'POST') $('add').reset();
+  } catch {
+    $('notice').textContent = 'Could not verify the current task list. Check the local API and reload before retrying.';
+  }
+  render();
+}
+function reset() {
+  $('asOf').value = day(0);
+  $('add').reset();
+  rows = ['Review the draft','Check references','Send the report','Plan next week'].map((title,id)=>({
+    title,id:String(id),due_date:id===3 ? null : day([-2,0,-1][id]),status:id===2 ? closed : openStatus
+  }));
+  render();
+}
+$('add').onsubmit = event => {
+  event.preventDefault();
+  change('POST','',{title:$('title').value.trim(),due_date:$('due').value || null});
+};
+$('asOf').onchange = () => { if (!$('asOf').value) $('asOf').value = day(0); render(); };
+$('reset').onclick = reset;
+if (localAPI) {
+  $('asOf').value = day(0);
+  $('reset').hidden = true;
+  $('privacy').textContent = 'Local API mode. Restarting the server clears tasks. Reopening a task sets its status to Created.';
+  change();
+} else reset();
+</script></body></html>

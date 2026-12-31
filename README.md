@@ -1,135 +1,63 @@
-# Task Manager API
+# Task Manager
 
-[Interactive study](https://danlikendy.github.io/task-manager-project/) · The FastAPI task manager separates task storage from analytics. A deadline report needs a precise rule for work that is already complete.
+[Interactive deadline report](https://danlikendy.github.io/task-manager-project/) · [API implementation](app/main.py) · [Tests](tests/test_tasks.py)
 
-This example uses calendar days. Define the reporting timezone before extending it to timestamp deadlines.
+A local FastAPI task manager with a calendar-day report. Try the sample backlog on GitHub Pages or run the same interface against an in-memory API. The public page uses fictional tasks and sends no task data to a server.
 
-FastAPI application for task management with web interface
+## Run locally
 
-## Quick Start (Windows)
+Use Python 3.13 and a virtual environment. From the repository root:
 
-**Double-click: `start_app.bat`**
-- This will free ports, install dependencies, and launch the complete application
-- FastAPI backend on port 8000
-- Web frontend on port 3000
-
-## Project Structure
-
-```
-task_manager_project/
-├── app/
-│   ├── main.py             # Main FastAPI application (full version)
-│   ├── models.py           # Data models
-│   ├── database.py         # Database operations
-│   ├── ai_assistant.py     # AI assistant functionality
-│   ├── analytics.py        # Analytics and reporting
-│   ├── collaboration.py    # Collaboration features
-│   ├── gamification.py     # Gamification system
-│   ├── integrations.py     # Third-party integrations
-│   ├── smart_notifications.py # Smart notifications
-│   ├── themes.py           # Theme customization
-│   └── voice_control.py    # Voice control features
-├── mobile-app/web/
-│   └── index.html          # Complete web application
-├── start.py                 # FastAPI launcher
-├── start_web.py            # Web app launcher
-├── start_app.bat           # Complete application launcher
-├── requirements.txt         # Python dependencies
-└── README.md                # This file
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-dev.txt
+python start.py
 ```
 
-## Complete API Endpoints
+In a second terminal activate the same environment and run `python start_web.py`. Open [the task list](http://127.0.0.1:3000/) using that exact address. Other hostnames run the standalone example. [OpenAPI docs](http://127.0.0.1:8000/docs) let you edit fields such as priority, description and tags.
 
-### Root & Health
-- `GET /` - API information
-- `GET /health` - Health check
+On Windows use `py -3.13 -m venv .venv`, then `.venv\Scripts\python.exe -m pip install -r requirements-dev.txt` and `start_app.bat`. Both launchers leave existing processes alone. If a port is busy, check which service owns it before opening the client.
 
-### Task Management (CRUD)
-- `POST /tasks/` - Create new task
-- `GET /tasks/` - Get all tasks (with filters)
-- `GET /tasks/{task_id}` - Get specific task
-- `PUT /tasks/{task_id}` - Update task
-- `DELETE /tasks/{task_id}` - Delete task
+## What counts as overdue?
 
-### Task Queries
-- `GET /tasks/stats` - Task statistics
-- `GET /tasks/search` - Search tasks by query
-- `GET /tasks/status/{status}` - Filter tasks by status
-- `GET /tasks/priority/{priority}` - Filter tasks by priority
+| Current state | Due date relative to report date | Counted as |
+| --- | --- | --- |
+| Completed | Any or missing | Completed |
+| Open | Earlier | Overdue |
+| Open | Equal | Due today |
+| Open | Later or missing | Neither |
 
-### AI Assistant
-- `POST /ai/assist` - Get AI assistance
-- `POST /ai/create-task` - AI-powered task creation
-- `POST /ai/subtasks` - Generate subtasks
-- `POST /ai/productivity-analysis` - Productivity insights
+The API uses the server's local date. The browser starts with the device's date and lets you change it without editing a task. Changing the report date does not reconstruct past completion events. The completion rate uses all currently stored tasks, including undated work. Deleted tasks leave the denominator.
 
-### Gamification
-- `GET /gamification/profile` - User profile
-- `GET /gamification/achievements` - User achievements
-- `GET /gamification/challenges` - Available challenges
-- `GET /gamification/rewards` - User rewards
-- `GET /gamification/leaderboard` - Leaderboard
+## API examples
 
-### Notifications
-- `POST /notifications/send` - Send notification
-- `GET /notifications` - Get user notifications
+```sh
+curl -X POST http://127.0.0.1:8000/tasks/ -H 'Content-Type: application/json' \
+  -d '{"title":"Review the draft","priority":3,"tags":["release"],"due_date":"2026-12-31"}'
+curl 'http://127.0.0.1:8000/tasks/?tags=release&limit=10'
+curl 'http://127.0.0.1:8000/tasks/search?query=draft'
+curl http://127.0.0.1:8000/tasks/stats
+```
 
-### Themes
-- `GET /themes` - Available themes
-- `POST /themes` - Set user theme
+- `GET`, `PUT` and `DELETE /tasks/{uuid}` address a single task. PUT updates only supplied fields. Send `null` to clear a description or deadline.
+- Priorities run from 1 to 5. Filters apply before pagination. Repeated `tags` match any listed tag. Summary counts cover the entire store.
+- Existing clients use Russian status values. See [the enum](app/models.py). The overdue filter evaluates the deadline and completion state even if a client supplied a stale status. The stored status itself is unchanged.
+- Missing records return 404. Malformed IDs and invalid fields return 422.
 
-### Voice Control
-- `POST /voice/command` - Process voice command
+## Verification
 
-### Analytics
-- `GET /analytics/productivity` - Productivity metrics
-- `GET /analytics/tasks` - Task analytics
+```sh
+python -m unittest discover -s tests -v
+node tests/deadlines.cjs
+```
 
-## Web Application Features
+The second command uses Node.js 20+ with no npm dependencies. It exercises the page script against a small DOM stub. It does not test browser layout.
 
-**Complete Application (index.html):**
-- Modern, responsive interface
-- Dark/light theme switching
-- Real-time notifications
-- Complete task management (CRUD)
-- AI assistant integration
-- Gamification system
-- Advanced analytics
-- Voice control support
-- Theme customization
+## Scope and migration
 
-## How It Works
+One process, one shared task list, no authentication. Restarting clears the store. Use only disposable examples on a trusted computer. Keep both ports on loopback. Do not expose them through a tunnel or reverse proxy.
 
-1. **FastAPI Backend** (port 8000) - Provides REST API with all features
-2. **Web Frontend** (port 3000) - HTML/JavaScript interface
-3. **Real-time Connection** - Frontend calls backend API
-4. **Full CRUD Operations** - Complete task management
-5. **Advanced Features** - AI, gamification, analytics, voice control
+The old login returned a simulated token and has been removed. Health reports the actual storage and authentication mode. Task analytics use live records. Historical duration and productivity estimates are omitted because the store lacks event history. [Legacy demonstration routes](app/demos.py) are marked deprecated. They simulate integrations, including AI. The example task creation route writes to the same store.
 
-## Troubleshooting
-
-**Problem: Port already in use**
-**Solution: `start_app.bat` automatically frees ports**
-
-**Problem: Dependencies missing**
-**Solution: `start_app.bat` automatically installs dependencies**
-
-**Problem: Functions not working**
-**Solution: Ensure both API (port 8000) and web app (port 3000) are running**
-
-## Next Steps
-
-1. **Launch everything**: Double-click `start_app.bat`
-2. **Open web app**: http://localhost:3000
-3. **View API docs**: http://localhost:8000/docs
-
-## Features
-
-- **Task Management**: Full CRUD operations
-- **AI Assistant**: Intelligent task creation and analysis
-- **Gamification**: Points, achievements, challenges
-- **Smart Notifications**: Context-aware alerts
-- **Advanced Analytics**: Productivity insights
-- **Voice Control**: Voice commands for tasks
-- **Theme Customization**: Multiple visual themes
-- **Real-time Updates**: Live data synchronization
+The older mobile and web prototypes remain under `mobile-app/` for reference. The current launcher serves only `docs/`. No mobile build or external services are required.
